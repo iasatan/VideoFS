@@ -57,6 +57,31 @@
 
     <section id="result" aria-labelledby="result-title" hidden>
       <h2 id="result-title">Your export</h2>
+      <div id="size-stats" hidden>
+        <div class="size-toggle">
+          <span>Size display:</span>
+          <button type="button" class="size-unit-toggle secondary" data-unit="mb">MB</button>
+          <button type="button" class="size-unit-toggle secondary active" data-unit="kb">KB</button>
+        </div>
+        <div class="size-breakdown">
+          <div class="size-item">
+            <span class="size-label">Video:</span>
+            <span class="size-value" id="video-size">0 KB</span>
+          </div>
+          <div class="size-item">
+            <span class="size-label">Metadata:</span>
+            <span class="size-value" id="metadata-size">0 KB</span>
+          </div>
+          <div class="size-item">
+            <span class="size-label">Photos combined:</span>
+            <span class="size-value" id="photos-size">0 KB</span>
+          </div>
+          <div class="size-item total">
+            <span class="size-label">Total:</span>
+            <span class="size-value" id="total-size">0 KB</span>
+          </div>
+        </div>
+      </div>
       <div id="videos"></div>
       <div class="toolbar actions">
         <a id="metadata-download" class="button secondary" download="videofs-metadata.json">Download metadata (JSON)</a>

@@ -6,6 +6,7 @@ const photoPicker = byId("photos");
 const photoList = byId("photo-list");
 const progress = byId("progress");
 const status = byId("status");
+const sizeStats = byId("size-stats");
 const photos = [];
 const maxPhotos = 60;
 const canExport = typeof VideoEncoder === "function" && typeof VideoFrame === "function";
@@ -20,11 +21,38 @@ const gpsTags = [
 
 let activeExport;
 let exportUrls = [];
+let currentSizeUnit = "kb";
 
 function message(text, error = false) {
   status.textContent = text;
   status.classList.toggle("error", error);
   status.hidden = !text;
+}
+
+function formatSize(bytes, unit = currentSizeUnit) {
+  if (unit === "mb") {
+    return (bytes / (1024 * 1024)).toFixed(2) + " MB";
+  }
+  return (bytes / 1024).toFixed(2) + " KB";
+}
+
+function updateSizeDisplay(videoBytes, metadataBytes, photoBytes) {
+  byId("video-size").textContent = formatSize(videoBytes, currentSizeUnit);
+  byId("metadata-size").textContent = formatSize(metadataBytes, currentSizeUnit);
+  byId("photos-size").textContent = formatSize(photoBytes, currentSizeUnit);
+  byId("total-size").textContent = formatSize(videoBytes + metadataBytes + photoBytes, currentSizeUnit);
+}
+
+function setupSizeUnitToggle(videoBytes, metadataBytes, photoBytes) {
+  const toggleButtons = document.querySelectorAll(".size-unit-toggle");
+  toggleButtons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      toggleButtons.forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      currentSizeUnit = btn.dataset.unit;
+      updateSizeDisplay(videoBytes, metadataBytes, photoBytes);
+    });
+  });
 }
 
 function updateControls() {
@@ -221,6 +249,16 @@ function showExports(exports, images, includeLocation) {
     const json = new Blob([JSON.stringify(metadata, null, 2)], { type: "application/json" });
     byId("metadata-download").href = objectUrl(json);
     byId("videos").replaceChildren(...cards);
+    
+    // Calculate file sizes
+    const videoBytes = exports.reduce((sum, exp) => sum + exp.file.size, 0);
+    const metadataBytes = json.size;
+    const photoBytes = images.reduce((sum, img) => sum + img.sizeBytes, 0);
+    
+    // Display size statistics
+    updateSizeDisplay(videoBytes, metadataBytes, photoBytes);
+    setupSizeUnitToggle(videoBytes, metadataBytes, photoBytes);
+    sizeStats.hidden = false;
   } catch (error) {
     urls.forEach((url) => URL.revokeObjectURL(url));
     throw error;
