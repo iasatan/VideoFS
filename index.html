@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f5faf8">
+  <meta name="apple-mobile-web-app-title" content="VideoFS">
+  <meta name="description" content="Turn photos into a video on your device and export their metadata.">
+  <title>VideoFS · Photos to video</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="./vendor/exifr.js"></script>
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="brand"><img src="./icon-192.png" alt="" width="36" height="36"> VideoFS</div>
+      <span class="badge">On-device editing</span>
+      <h1>Photos to video</h1>
+      <p>Turn each photo into one full-resolution frame. Photos with the same dimensions go into one video. Nothing is uploaded.</p>
+    </header>
+
+    <form id="editor">
+      <fieldset id="settings">
+        <legend>1. Arrange your photos</legend>
+        <div class="toolbar">
+          <label class="button picker">Add photos<input id="photos" type="file" accept="image/*,.heic,.heif" multiple aria-describedby="photo-help"></label>
+          <button id="clear" type="button" class="secondary" disabled>Clear all</button>
+        </div>
+        <p id="photo-help" class="hint">Add up to 60 photos. Each video follows the order below. HEIC requires browser support.</p>
+        <ol id="photo-list" aria-label="Photos in video order"></ol>
+      </fieldset>
+
+      <fieldset id="output-settings">
+        <legend>2. Export settings</legend>
+        <label class="fps-label">Playback speed
+          <input id="fps" type="number" min="1" max="60" step="1" value="30" required inputmode="numeric" aria-describedby="fps-help">
+          <span>frames per second</span>
+        </label>
+        <p id="fps-help" class="hint">Lower the frame rate to see each photo longer. The frame count stays the same.</p>
+        <label class="checkbox"><input type="checkbox" id="location"> Include EXIF location in metadata</label>
+        <p class="hint">The video has no audio. Location may reveal where photos were taken and is excluded by default.</p>
+      </fieldset>
+
+      <div class="toolbar actions">
+        <button id="convert" type="submit" disabled>Create videos</button>
+        <button id="cancel" type="button" class="secondary" hidden>Cancel</button>
+        <span id="photo-count" class="hint">No photos selected</span>
+      </div>
+      <noscript><p>Enable JavaScript to convert photos in your browser.</p></noscript>
+      <p id="status" role="status" aria-live="polite" class="hint" hidden></p>
+      <progress id="progress" max="1" value="0" aria-label="Video export progress" hidden></progress>
+    </form>
+
+    <section id="result" aria-labelledby="result-title" hidden>
+      <h2 id="result-title">Your export</h2>
+      <p class="hint">Lossless MOV files may need a compatible player. You can preview the individual frames here.</p>
+      <div id="videos"></div>
+      <div class="toolbar actions">
+        <a id="metadata-download" class="button secondary" download="videofs-metadata.json">Download metadata (JSON)</a>
+      </div>
+    </section>
+
+    <template id="video-card">
+      <article class="video-card">
+        <h3></h3>
+        <p class="video-info hint"></p>
+        <div class="toolbar actions">
+          <a class="button" download>Download MOV</a>
+          <button type="button" class="secondary share" hidden>Share video</button>
+        </div>
+        <p class="share-status hint" role="status" hidden></p>
+        <details>
+          <summary>Preview frames</summary>
+          <img class="frame" alt="">
+          <div class="toolbar actions">
+            <button type="button" class="secondary previous" disabled>Previous</button>
+            <button type="button" class="secondary next" disabled>Next</button>
+            <span class="frame-info hint" aria-live="polite"></span>
+          </div>
+        </details>
+      </article>
+    </template>
+
+    <footer>
+      <details id="install">
+        <summary>Install on iPhone or iPad</summary>
+        <p>Open this site in Safari, tap Share, then choose <strong>Add to Home Screen</strong>. If shown, turn on <strong>Open as Web App</strong>. Open the app once while online before using it offline.</p>
+        <p id="offline-error" role="status" hidden>Offline setup failed. Open or reload the app online to retry.</p>
+      </details>
+    </footer>
+  </main>
+</body>
+</html>

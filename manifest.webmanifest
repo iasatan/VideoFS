@@ -1,0 +1,15 @@
+{
+  "id": "./",
+  "name": "VideoFS - Photos to video",
+  "short_name": "VideoFS",
+  "description": "Create videos from photos and export image metadata on your device.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#f5faf8",
+  "background_color": "#f5faf8",
+  "icons": [
+    { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
