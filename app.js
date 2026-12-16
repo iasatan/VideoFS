@@ -6,7 +6,7 @@ const photoPicker = byId("photos");
 const photoList = byId("photo-list");
 const progress = byId("progress");
 const status = byId("status");
-const sizeStats = byId("size-stats");
+const sizeUnit = byId("size-unit");
 const photos = [];
 const maxPhotos = 60;
 const canExport = typeof VideoEncoder === "function" && typeof VideoFrame === "function";
@@ -21,7 +21,7 @@ const gpsTags = [
 
 let activeExport;
 let exportUrls = [];
-let currentSizeUnit = "kb";
+let exportSizes = [];
 
 function message(text, error = false) {
   status.textContent = text;
@@ -29,31 +29,16 @@ function message(text, error = false) {
   status.hidden = !text;
 }
 
-function formatSize(bytes, unit = currentSizeUnit) {
-  if (unit === "mb") {
-    return (bytes / (1024 * 1024)).toFixed(2) + " MB";
+function updateSizeDisplay() {
+  const unit = sizeUnit.value;
+  const divisor = unit === "MB" ? 1_000_000 : 1_000;
+  for (const [element, bytes] of exportSizes) {
+    const value = bytes / divisor;
+    element.textContent = value > 0 && value < 0.01 ? `<0.01 ${unit}` : `${value.toFixed(2)} ${unit}`;
   }
-  return (bytes / 1024).toFixed(2) + " KB";
 }
 
-function updateSizeDisplay(videoBytes, metadataBytes, photoBytes) {
-  byId("video-size").textContent = formatSize(videoBytes, currentSizeUnit);
-  byId("metadata-size").textContent = formatSize(metadataBytes, currentSizeUnit);
-  byId("photos-size").textContent = formatSize(photoBytes, currentSizeUnit);
-  byId("total-size").textContent = formatSize(videoBytes + metadataBytes + photoBytes, currentSizeUnit);
-}
-
-function setupSizeUnitToggle(videoBytes, metadataBytes, photoBytes) {
-  const toggleButtons = document.querySelectorAll(".size-unit-toggle");
-  toggleButtons.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      toggleButtons.forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      currentSizeUnit = btn.dataset.unit;
-      updateSizeDisplay(videoBytes, metadataBytes, photoBytes);
-    });
-  });
-}
+sizeUnit.addEventListener("change", updateSizeDisplay);
 
 function updateControls() {
   byId("photo-count").textContent = !photos.length ? "No photos selected"
@@ -249,16 +234,14 @@ function showExports(exports, images, includeLocation) {
     const json = new Blob([JSON.stringify(metadata, null, 2)], { type: "application/json" });
     byId("metadata-download").href = objectUrl(json);
     byId("videos").replaceChildren(...cards);
-    
-    // Calculate file sizes
     const videoBytes = exports.reduce((sum, exp) => sum + exp.file.size, 0);
-    const metadataBytes = json.size;
     const photoBytes = images.reduce((sum, img) => sum + img.sizeBytes, 0);
-    
-    // Display size statistics
-    updateSizeDisplay(videoBytes, metadataBytes, photoBytes);
-    setupSizeUnitToggle(videoBytes, metadataBytes, photoBytes);
-    sizeStats.hidden = false;
+    exportSizes = [
+      [byId("video-size"), videoBytes],
+      [byId("metadata-size"), json.size],
+      [byId("photos-size"), photoBytes],
+    ];
+    updateSizeDisplay();
   } catch (error) {
     urls.forEach((url) => URL.revokeObjectURL(url));
     throw error;
