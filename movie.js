@@ -1,5 +1,5 @@
 const text = new TextEncoder();
-const movieType = "video/quicktime";
+const codecBoxes = { avc1: "avcC", hvc1: "hvcC", av01: "av1C" };
 
 function words(size, values) {
   const data = new Uint8Array(size * values.length);
@@ -26,122 +26,242 @@ function atom(type, ...parts) {
 }
 
 const matrix = u32(65536, 0, 0, 0, 65536, 0, 0, 0, 1073741824);
-const brand = atom("ftyp", text.encode("qt  "), u32(0), text.encode("qt  "));
-
 function validateDimensions(width, height) {
   if (!Number.isInteger(width) || !Number.isInteger(height) ||
       width < 1 || height < 1 || width > 65535 || height > 65535) {
-    throw new Error("This photo's dimensions cannot be stored in a MOV video.");
+    throw new Error("This photo's dimensions cannot be stored in an MP4 video.");
   }
 }
 
-export function makeMovie(frames, width, height, fps) {
+export function makeMp4(samples, { width, height, codedWidth = width, codedHeight = height, fps, codec, description }) {
   validateDimensions(width, height);
-  if (!frames.length || frames.some((frame) => frame.size === 0 || frame.size > 0xffffffff)) {
-    throw new Error("A MOV video needs at least one frame, and each frame must be smaller than 4 GiB.");
+  validateDimensions(codedWidth, codedHeight);
+  if (![0, 1].includes(codedWidth - width) || ![0, 1].includes(codedHeight - height)) {
+    throw new Error("The encoded dimensions do not match the photo.");
+  }
+  const configBox = codecBoxes[codec];
+  if (!configBox || !description?.byteLength || !samples[0]?.key ||
+      samples.some(({ data }) => !data.byteLength || data.byteLength > 0xffffffff)) {
+    throw new Error("The encoder did not provide a complete MP4 video stream.");
   }
   if (!Number.isInteger(fps) || fps < 1 || fps > 60) {
     throw new Error("Enter a frame rate from 1 to 60.");
   }
-  const count = frames.length;
+  const brand = atom("ftyp", text.encode("isom"), u32(0), text.encode(`isomiso6mp41${codec}`));
+  const count = samples.length;
   const mvhd = atom("mvhd", u32(0, 0, 0, fps, count, 65536), u16(256),
     zeros(10), matrix, zeros(24), u32(2));
-  const tkhd = atom("tkhd", u32(3, 0, 0, 1, 0, count), zeros(16),
+  const tkhd = atom("tkhd", u32(7, 0, 0, 1, 0, count), zeros(16),
     matrix, u32(width * 65536, height * 65536));
-  const mdhd = atom("mdhd", u32(0, 0, 0, fps, count), u16(0, 0));
-  const handler = (kind, subtype) => atom("hdlr", u32(0), text.encode(kind + subtype), zeros(13));
+  const mdhd = atom("mdhd", u32(0, 0, 0, fps, count), u16(0x55c4, 0));
+  const handler = atom("hdlr", u32(0, 0), text.encode("vide"), zeros(13));
   const vmhd = atom("vmhd", u32(1), u16(0, 0, 0, 0));
-  const dref = atom("dref", u32(0, 1), atom("alis", u32(1)));
-  const description = atom("png ", zeros(6), u16(1, 0, 0), zeros(12), u16(width, height),
-    u32(72 * 65536, 72 * 65536, 0), u16(1), new Uint8Array([3, 80, 78, 71]), zeros(28), u16(32, 0xffff));
-
+  const dref = atom("dref", u32(0, 1), atom("url ", u32(1)));
+  const aperture = codedWidth === width && codedHeight === height ? [] : [
+    atom("clap", u32(width, 1, height, 1, width - codedWidth, 2, height - codedHeight, 2)),
+  ];
+  const entry = atom(codec, zeros(6), u16(1), zeros(16), u16(codedWidth, codedHeight),
+    u32(72 * 65536, 72 * 65536, 0), u16(1), zeros(32), u16(24, 0xffff),
+    atom(configBox, description), ...aperture);
+  const keys = samples.flatMap(({ key }, index) => key ? [index + 1] : []);
+  const frames = samples.map(({ data }) => data);
   const mdat = atom("mdat", ...frames);
-  const headerSize = mdat.size - frames.reduce((sum, frame) => sum + frame.size, 0);
+  const headerSize = mdat.size - frames.reduce((sum, frame) => sum + frame.byteLength, 0);
   const movieHeader = (offset) => {
     const positions = frames.map((frame) => {
       const position = u64(offset);
-      offset += frame.size;
+      offset += frame.byteLength;
       return position;
     });
     const stbl = atom("stbl",
-      atom("stsd", u32(0, 1), description),
+      atom("stsd", u32(0, 1), entry),
       atom("stts", u32(0, 1, count, 1)),
+      atom("stss", u32(0, keys.length, ...keys)),
       atom("stsc", u32(0, 1, 1, 1, 1)),
-      atom("stsz", u32(0, 0, count, ...frames.map((frame) => frame.size))),
+      atom("stsz", u32(0, 0, count, ...frames.map((frame) => frame.byteLength))),
       atom("co64", u32(0, count), ...positions));
-    const minf = atom("minf", vmhd, handler("dhlr", "alis"), atom("dinf", dref), stbl);
-    return atom("moov", mvhd, atom("trak", tkhd, atom("mdia", mdhd, handler("mhlr", "vide"), minf)));
+    const minf = atom("minf", vmhd, atom("dinf", dref), stbl);
+    return atom("moov", mvhd, atom("trak", tkhd, atom("mdia", mdhd, handler, minf)));
   };
   const moovSize = movieHeader(0).size;
-  return new Blob([brand, movieHeader(brand.size + moovSize + headerSize), mdat], { type: movieType });
+  return new Blob([brand, movieHeader(brand.size + moovSize + headerSize), mdat], { type: "video/mp4" });
 }
 
-const crcTable = Uint32Array.from({ length: 256 }, (_, value) => {
-  for (let bit = 0; bit < 8; bit++) value = (value >>> 1) ^ ((value & 1) ? 0xedb88320 : 0);
-  return value;
-});
-
-function pngChunk(type, data = zeros(0)) {
-  const name = text.encode(type);
-  let crc = 0xffffffff;
-  for (const byte of name) crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 255];
-  for (let i = 0; i < data.length; i++) crc = (crc >>> 8) ^ crcTable[(crc ^ data[i]) & 255];
-  return [u32(data.length), name, data, u32(crc ^ 0xffffffff)];
-}
-
-export async function pngFrame(image, width, height, signal) {
-  validateDimensions(width, height);
-  signal.throwIfAborted();
-  const canvas = document.createElement("canvas");
-  // Tile the canvas so large iPhone photos do not hit Safari's canvas size limit.
-  const tileWidth = Math.min(width, 2048);
-  const bandHeight = 64;
-  canvas.width = tileWidth;
-  canvas.height = Math.min(height, bandHeight);
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  if (!context) throw new Error("This browser could not read the photo's pixels.");
-  const parts = [
-    new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
-    ...pngChunk("IHDR", new Uint8Array([...u32(width, height), 8, 6, 0, 0, 0])),
-  ];
-  const stride = width * 4 + 1;
-  let y = 0;
-  try {
-    const rows = new ReadableStream({
-      async pull(controller) {
-        if (y > 0 && y % (bandHeight * 16) === 0) {
-          await new Promise((resolve) => setTimeout(resolve, 0));
+function av1Description(data) {
+  let offset = 0;
+  while (offset < data.length) {
+    const start = offset;
+    const header = data[offset++];
+    if (header & 4) offset++;
+    if (!(header & 2)) break;
+    let size = 0;
+    let complete = false;
+    for (let i = 0; i < 8 && offset < data.length; i++) {
+      const byte = data[offset++];
+      size += (byte & 127) * 2 ** (7 * i);
+      if (byte < 128) {
+        complete = true;
+        break;
+      }
+    }
+    if (!complete || offset + size > data.length) break;
+    if (((header >> 3) & 15) === 1) {
+      let bit = offset * 8;
+      const read = (count) => {
+        if (bit + count > (offset + size) * 8) throw new Error("Incomplete AV1 sequence header.");
+        let value = 0;
+        while (count--) {
+          value = value * 2 + ((data[bit >> 3] >> (7 - (bit & 7))) & 1);
+          bit++;
         }
-        signal.throwIfAborted();
-        const rows = Math.min(height - y, bandHeight);
-        const band = new Uint8Array(rows * stride);
-        for (let x = 0; x < width; x += tileWidth) {
-          const columns = Math.min(width - x, tileWidth);
-          context.clearRect(0, 0, columns, rows);
-          context.drawImage(image, x, y, columns, rows, 0, 0, columns, rows);
-          const { data } = context.getImageData(0, 0, columns, rows);
-          const rowBytes = columns * 4;
-          for (let row = 0; row < rows; row++) {
-            band.set(data.subarray(row * rowBytes, (row + 1) * rowBytes), row * stride + x * 4 + 1);
+        return value;
+      };
+      const profile = read(3);
+      read(1);
+      const reduced = read(1);
+      if (!reduced) {
+        if (read(1)) {
+          read(32);
+          read(32);
+          if (read(1)) {
+            let leading = 0;
+            while (leading < 32 && !read(1)) leading++;
+            if (leading < 32) read(leading);
+          }
+          if (read(1)) {
+            read(5);
+            read(32);
+            read(5);
+            read(5);
           }
         }
-        // PNG's Sub filter predicts each channel from the pixel to its left.
-        for (let row = 0; row < rows; row++) {
-          const start = row * stride;
-          for (let i = start + stride - 1; i >= start + 5; i--) band[i] -= band[i - 4];
-          band[start] = 1;
-        }
-        y += rows;
-        controller.enqueue(band);
-        if (y === height) controller.close();
-      },
-    });
-    await rows.pipeThrough(new CompressionStream("deflate")).pipeTo(new WritableStream({
-      write(data) { parts.push(...pngChunk("IDAT", data)); },
-    }), { signal });
-    parts.push(...pngChunk("IEND"));
-    return new Blob(parts, { type: "image/png" });
-  } finally {
-    canvas.width = canvas.height = 1;
+        read(1);
+        read(5);
+        read(12);
+      }
+      const level = read(5);
+      const tier = !reduced && level > 7 ? read(1) : 0;
+      // The encoder configuration requests 8-bit, 4:2:0 Main profile.
+      if (profile !== 0) throw new Error("Unexpected AV1 profile.");
+      return new Uint8Array([0x81, level, (tier << 7) | 0x0c, 0, ...data.subarray(start, offset + size)]);
+    }
+    offset += size;
   }
+  throw new Error("The encoder did not return an AV1 sequence header.");
+}
+
+function candidates(width, height, fps) {
+  const pixels = width * height;
+  const hd = pixels <= 1920 * 1088 && Math.max(width, height) <= 2048;
+  const blocks = Math.ceil(width / 16) * Math.ceil(height / 16);
+  const avcLevel = hd ? (fps <= 30 && blocks <= 8192 ? "28" : "2a")
+    : blocks <= 36864 ? (blocks * fps <= 983040 ? "33" : "34") : "3c";
+  const hevcLevel = hd ? 123 : pixels <= 8912896 ? 153 : 186;
+  const av1Level = hd ? "09" : pixels <= 8912896 ? "13" : pixels <= 35651584 ? "17" : "19";
+  const bitrate = Math.round(Math.min(100_000_000, Math.max(1_000_000, pixels * fps * 0.42)));
+  const common = { width, height, framerate: fps, latencyMode: "realtime", bitrate };
+  return [
+    { type: "avc1", label: "H.264", config: { ...common, codec: `avc1.6400${avcLevel}`, avc: { format: "avc" } } },
+    { type: "hvc1", label: "HEVC", config: { ...common, codec: `hvc1.1.6.L${hevcLevel}.B0`, hevc: { format: "hevc" } } },
+    { type: "av01", label: "AV1", config: { ...common, codec: `av01.0.${av1Level}M.08` } },
+  ];
+}
+
+async function encodeFrames(photos, config, type, width, height, openPhoto, signal, onFrame) {
+  const padded = config.width !== width || config.height !== height;
+  let description;
+  let encoderError;
+  const samples = [];
+  const encoder = new VideoEncoder({
+    error: (error) => { encoderError = error; },
+    output(chunk, metadata) {
+      const data = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(data);
+      const decoderConfig = metadata?.decoderConfig;
+      if (decoderConfig?.description) description = decoderConfig.description;
+      if ((decoderConfig?.codedWidth && decoderConfig.codedWidth !== config.width) ||
+          (decoderConfig?.codedHeight && decoderConfig.codedHeight !== config.height)) {
+        encoderError = new Error("The encoder changed the video dimensions.");
+      }
+      samples.push({ data, key: chunk.type === "key", timestamp: chunk.timestamp });
+    },
+  });
+  const abort = () => { if (encoder.state !== "closed") encoder.close(); };
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    encoder.configure(config);
+    for (const [index, { file, reorient }] of photos.entries()) {
+      signal.throwIfAborted();
+      if (encoderError) throw encoderError;
+      const image = await openPhoto(file, signal);
+      let bitmap;
+      let canvas;
+      const timestamp = Math.round(index * 1e6 / config.framerate);
+      const duration = Math.round((index + 1) * 1e6 / config.framerate) - timestamp;
+      try {
+        if (reorient && config.width * config.height <= 16_777_216) {
+          // Some browsers expose oriented dimensions on HTMLImageElement but
+          // give VideoFrame the original pixels. Canvas applies the orientation.
+          canvas = document.createElement("canvas");
+          canvas.width = config.width;
+          canvas.height = config.height;
+          const context = canvas.getContext("2d");
+          if (!context) throw new Error("Could not apply the photo's orientation.");
+          context.drawImage(image, 0, 0);
+        } else if (reorient || padded) {
+          bitmap = await createImageBitmap(image, 0, 0, config.width, config.height);
+        }
+        signal.throwIfAborted();
+        const frame = new VideoFrame(canvas ?? bitmap ?? image, { timestamp, duration, alpha: "discard" });
+        try {
+          if (frame.displayWidth !== config.width || frame.displayHeight !== config.height) {
+            throw new Error("The decoded frame does not match the video dimensions.");
+          }
+          encoder.encode(frame, { keyFrame: index === 0 });
+        } finally {
+          frame.close();
+        }
+      } finally {
+        bitmap?.close();
+        if (canvas) canvas.width = canvas.height = 1;
+        image.removeAttribute("src");
+      }
+      // Flush one input at a time so mobile encoders cannot drop or reorder queued photos.
+      await encoder.flush();
+      if (encoderError) throw encoderError;
+      if (samples.length !== index + 1 || samples[index].timestamp !== timestamp) {
+        throw new Error("The encoder did not produce exactly one video frame per photo.");
+      }
+      onFrame(index + 1);
+    }
+    if (type === "av01" && !description) description = av1Description(samples[0].data);
+    return makeMp4(samples, { width, height, codedWidth: config.width, codedHeight: config.height,
+      fps: config.framerate, codec: type, description });
+  } finally {
+    signal.removeEventListener("abort", abort);
+    abort();
+  }
+}
+
+export async function encodeMp4(photos, width, height, fps, openPhoto, signal, onFrame) {
+  validateDimensions(width, height);
+  const attempts = candidates(width, height, fps);
+  if ((width % 2 || height % 2) && width < 65535 && height < 65535) {
+    attempts.push(...candidates(width + width % 2, height + height % 2, fps).filter(({ type }) => type !== "av01"));
+  }
+  let failure;
+  for (const { type, label, config } of attempts) {
+    signal.throwIfAborted();
+    try {
+      if (!(await VideoEncoder.isConfigSupported(config)).supported) continue;
+      signal.throwIfAborted();
+      const blob = await encodeFrames(photos, config, type, width, height, openPhoto, signal, onFrame);
+      return { blob, codec: type, label, codedWidth: config.width, codedHeight: config.height };
+    } catch (error) {
+      signal.throwIfAborted();
+      failure = error;
+      console.warn(`Could not encode ${width} × ${height} as ${label}.`, error);
+    }
+  }
+  throw new Error(`This device could not encode ${width} × ${height} at ${fps} fps without resizing. Try lowering the frame rate or using another device.`, { cause: failure });
 }

@@ -20,7 +20,7 @@
       <div class="brand"><img src="./icon-192.png" alt="" width="36" height="36"> VideoFS</div>
       <span class="badge">On-device editing</span>
       <h1>Photos to video</h1>
-      <p>Turn each photo into one full-resolution frame. Photos with the same dimensions go into one video. Nothing is uploaded.</p>
+      <p>Turn each photo into one full-resolution frame. Photos with the same dimensions go into one MP4. Nothing is uploaded.</p>
     </header>
 
     <form id="editor">
@@ -57,7 +57,6 @@
 
     <section id="result" aria-labelledby="result-title" hidden>
       <h2 id="result-title">Your export</h2>
-      <p class="hint">Lossless MOV files may need a compatible player. You can preview the individual frames here.</p>
       <div id="videos"></div>
       <div class="toolbar actions">
         <a id="metadata-download" class="button secondary" download="videofs-metadata.json">Download metadata (JSON)</a>
@@ -69,12 +68,17 @@
         <h3></h3>
         <p class="video-info hint"></p>
         <div class="toolbar actions">
-          <a class="button" download>Download MOV</a>
+          <a class="button" download>Download MP4</a>
           <button type="button" class="secondary share" hidden>Share video</button>
         </div>
         <p class="share-status hint" role="status" hidden></p>
-        <details>
-          <summary>Preview frames</summary>
+        <details class="playback">
+          <summary>Play video</summary>
+          <video class="frame" controls playsinline preload="metadata"></video>
+          <p class="playback-error hint" role="status" hidden>This browser cannot play this MP4. Download it or preview the source photos below.</p>
+        </details>
+        <details class="frames">
+          <summary>Preview source photos</summary>
           <img class="frame" alt="">
           <div class="toolbar actions">
             <button type="button" class="secondary previous" disabled>Previous</button>

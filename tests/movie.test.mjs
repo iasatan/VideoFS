@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { makeMovie } from "../movie.js";
+import { makeMp4 } from "../movie.js";
 
 function findAtom(parent, ...path) {
   for (const type of path) {
@@ -20,22 +20,31 @@ function findAtom(parent, ...path) {
   return parent;
 }
 
-test("MOV stores one frame per input in order at the exact odd dimensions and frame rate", async () => {
+test("MP4 stores one frame per input in order, including codec configuration and seek points", async () => {
   const samples = [Buffer.from([0x11, 0x22]), Buffer.from([0x33, 0x44, 0x55])];
-  const movie = makeMovie(samples.map((sample) => new Blob([sample])), 4033, 3025, 24);
+  const config = Buffer.from([1, 100, 0, 40]);
+  const movie = makeMp4(samples.map((data, i) => ({ data, key: i === 0 })), {
+    width: 1920, height: 1080, fps: 24, codec: "avc1", description: config,
+  });
+  assert.equal(movie.type, "video/mp4");
   const bytes = Buffer.from(await movie.arrayBuffer());
+  assert.equal(findAtom(bytes, "ftyp").toString("ascii", 0, 4), "isom");
   const mdia = findAtom(bytes, "moov", "trak", "mdia");
   const header = findAtom(mdia, "mdhd");
   assert.equal(header.readUInt32BE(12), 24, "media timescale");
   assert.equal(header.readUInt32BE(16), 2, "duration in ticks");
 
   const table = findAtom(mdia, "minf", "stbl");
-  const description = findAtom(findAtom(table, "stsd").subarray(8), "png ");
-  assert.equal(description.readUInt16BE(24), 4033);
-  assert.equal(description.readUInt16BE(26), 3025);
+  const description = findAtom(findAtom(table, "stsd").subarray(8), "avc1");
+  assert.equal(description.readUInt16BE(24), 1920);
+  assert.equal(description.readUInt16BE(26), 1080);
+  assert.deepEqual(findAtom(description.subarray(78), "avcC"), config);
   const timing = findAtom(table, "stts");
   assert.equal(timing.readUInt32BE(8), samples.length);
   assert.equal(timing.readUInt32BE(12), 1, "one tick per frame");
+  const sync = findAtom(table, "stss");
+  assert.equal(sync.readUInt32BE(4), 1, "only one key frame");
+  assert.equal(sync.readUInt32BE(8), 1, "first frame is the key frame");
 
   const sizes = findAtom(table, "stsz");
   const offsets = findAtom(table, "co64");
@@ -48,8 +57,27 @@ test("MOV stores one frame per input in order at the exact odd dimensions and fr
   });
 });
 
-test("MOV rejects a stream that cannot represent the input without changing it", () => {
-  assert.throws(() => makeMovie([], 1, 1, 30), /at least one frame/);
-  assert.throws(() => makeMovie([new Blob(["frame"])], 65536, 1, 30), /dimensions/);
-  assert.throws(() => makeMovie([new Blob(["frame"])], 1, 1, 0), /frame rate/);
+test("MP4 signals the original display aperture for odd dimensions padded by the codec", async () => {
+  const movie = makeMp4([{ data: Buffer.from([1]), key: true }], {
+    width: 321, height: 240, codedWidth: 322, fps: 30, codec: "avc1", description: Buffer.from([1]),
+  });
+  const bytes = Buffer.from(await movie.arrayBuffer());
+  const track = findAtom(bytes, "moov", "trak");
+  const header = findAtom(track, "tkhd");
+  assert.equal(header.readUInt32BE(76), 321 * 65536);
+  assert.equal(header.readUInt32BE(80), 240 * 65536);
+  const entry = findAtom(findAtom(track, "mdia", "minf", "stbl", "stsd").subarray(8), "avc1");
+  assert.equal(entry.readUInt16BE(24), 322);
+  const aperture = findAtom(entry.subarray(78), "clap");
+  assert.deepEqual(Array.from({ length: 8 }, (_, i) => aperture.readInt32BE(i * 4)), [
+    321, 1, 240, 1, -1, 2, 0, 2,
+  ]);
+});
+
+test("MP4 rejects a stream that cannot be played or would resize the image", () => {
+  const samples = [{ data: Buffer.from([1]), key: true }];
+  const config = { width: 321, height: 240, fps: 30, codec: "avc1", description: Buffer.from([1]) };
+  assert.throws(() => makeMp4([], config), /complete/);
+  assert.throws(() => makeMp4(samples, { ...config, description: undefined }), /complete/);
+  assert.throws(() => makeMp4(samples, { ...config, codedWidth: 320 }), /dimensions/);
 });

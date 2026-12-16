@@ -1,5 +1,5 @@
 const prefix = `videofs:${self.registration.scope}:`;
-const version = `${prefix}3`;
+const version = `${prefix}4`;
 const shell = [
   "./index.html", "./styles.css", "./app.js", "./movie.js", "./manifest.webmanifest",
   "./icon-192.png", "./icon-512.png", "./vendor/exifr.js",

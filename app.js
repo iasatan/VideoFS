@@ -1,4 +1,4 @@
-import { makeMovie, pngFrame } from "./movie.js";
+import { encodeMp4 } from "./movie.js";
 
 const byId = (id) => document.getElementById(id);
 const editor = byId("editor");
@@ -8,7 +8,7 @@ const progress = byId("progress");
 const status = byId("status");
 const photos = [];
 const maxPhotos = 60;
-const canExport = typeof CompressionStream === "function";
+const canExport = typeof VideoEncoder === "function" && typeof VideoFrame === "function";
 const photoTags = [
   "Make", "Model", "LensMake", "LensModel", "DateTimeOriginal", "CreateDate", "OffsetTimeOriginal",
   "Orientation", "ExposureTime", "FNumber", "ISO", "FocalLength", "FocalLengthIn35mmFormat",
@@ -160,14 +160,27 @@ function showExports(exports, images, includeLocation) {
     return url;
   }
   try {
-    const cards = exports.map(({ file, video, frames, names }) => {
+    const cards = exports.map(({ file, video, sources }) => {
       const card = byId("video-card").content.cloneNode(true);
       const { width, height, frameCount, fps } = video;
       card.querySelector("h3").textContent = `${width} × ${height}`;
-      card.querySelector(".video-info").textContent = `${frameCount} ${frameCount === 1 ? "frame" : "frames"} · ${fps} fps · Lossless MOV`;
+      card.querySelector(".video-info").textContent = `${frameCount} ${frameCount === 1 ? "frame" : "frames"} · ${fps} fps · ${video.codecLabel} MP4`;
       const download = card.querySelector("a");
       download.href = objectUrl(file);
       download.download = file.name;
+
+      const player = card.querySelector("video");
+      const playback = card.querySelector(".playback");
+      const playbackError = card.querySelector(".playback-error");
+      player.setAttribute("aria-label", `${width} by ${height} MP4 preview`);
+      playback.addEventListener("toggle", () => {
+        if (playback.open && !player.hasAttribute("src")) player.src = download.href;
+        if (!playback.open && !player.paused) player.pause();
+      });
+      player.addEventListener("error", () => {
+        console.warn("Could not play this MP4.", player.error);
+        playbackError.hidden = false;
+      });
 
       const share = card.querySelector(".share");
       const shareStatus = card.querySelector(".share-status");
@@ -184,7 +197,7 @@ function showExports(exports, images, includeLocation) {
         }
       });
 
-      const details = card.querySelector("details");
+      const details = card.querySelector(".frames");
       const image = details.querySelector("img");
       const previous = details.querySelector(".previous");
       const next = details.querySelector(".next");
@@ -192,9 +205,9 @@ function showExports(exports, images, includeLocation) {
       const frameUrls = [];
       let current = 0;
       const showFrame = () => {
-        frameUrls[current] ??= objectUrl(frames[current]);
+        frameUrls[current] ??= objectUrl(sources[current]);
         image.src = frameUrls[current];
-        image.alt = names[current];
+        image.alt = sources[current].name;
         frameInfo.textContent = `Frame ${current + 1} of ${frameCount}`;
         previous.disabled = current === 0;
         next.disabled = current === frameCount - 1;
@@ -230,7 +243,6 @@ editor.addEventListener("submit", async (event) => {
   progress.value = 0;
   progress.hidden = false;
   try {
-    const images = [];
     const groups = new Map();
     for (const [index, file] of files.entries()) {
       signal.throwIfAborted();
@@ -238,49 +250,65 @@ editor.addEventListener("submit", async (event) => {
       const metadata = await fileMetadata(file, index, includeLocation);
       const image = await openPhoto(file, signal);
       const { naturalWidth: width, naturalHeight: height } = image;
+      image.removeAttribute("src");
       const key = `${width}x${height}`;
-      let frame;
-      try {
-        frame = await pngFrame(image, width, height, signal);
-      } catch (error) {
-        signal.throwIfAborted();
-        throw new Error(`Could not preserve "${file.name}" at ${width} × ${height}: ${error.message}`, { cause: error });
-      } finally {
-        image.removeAttribute("src");
-      }
-      if (!groups.has(key)) groups.set(key, { width, height, frames: [], names: [] });
+      if (!groups.has(key)) groups.set(key, { width, height, sources: [], images: [] });
       const group = groups.get(key);
-      const indexInVideo = group.frames.length;
-      group.frames.push(frame);
-      group.names.push(file.name);
-      images.push({
+      const indexInVideo = group.sources.length;
+      group.sources.push(file);
+      group.images.push({
         ...metadata,
         width,
         height,
-        videoName: `videofs-${key}.mov`,
+        videoName: `videofs-${key}.mp4`,
         frameNumber: indexInVideo + 1,
         startSeconds: indexInVideo / fps,
         endSeconds: (indexInVideo + 1) / fps,
       });
-      progress.value = (index + 1) / files.length;
+      progress.value = (index + 1) / (2 * files.length);
+    }
+    const exports = [];
+    const images = [];
+    const failures = [];
+    let encoded = files.length;
+    for (const { width, height, sources, images: entries } of groups.values()) {
+      signal.throwIfAborted();
+      message(`Encoding ${width} × ${height} MP4…`);
+      const frameCount = sources.length;
+      try {
+        const inputs = sources.map((file, index) => {
+          const orientation = entries[index].exif?.Orientation;
+          return { file, reorient: Boolean(orientation && orientation !== 1 && orientation !== "Horizontal (normal)") };
+        });
+        const { blob, codec, label, codedWidth, codedHeight } = await encodeMp4(
+          inputs, width, height, fps, openPhoto, signal,
+          (count) => { progress.value = Math.max(progress.value, (encoded + count) / (2 * files.length)); },
+        );
+        const file = new File([blob], entries[0].videoName, { type: blob.type });
+        exports.push({
+          file, sources,
+          video: {
+            name: file.name, mimeType: file.type, codec, codecLabel: label, sizeBytes: file.size,
+            width, height, codedWidth, codedHeight, fps, frameCount, durationSeconds: frameCount / fps,
+          },
+        });
+        images.push(...entries);
+      } catch (error) {
+        signal.throwIfAborted();
+        console.error(`Could not export ${width} × ${height}.`, error);
+        failures.push(error.message);
+      }
+      encoded += frameCount;
+      progress.value = encoded / (2 * files.length);
     }
     signal.throwIfAborted();
-    const exports = Array.from(groups, ([key, { width, height, frames, names }]) => {
-      const blob = makeMovie(frames, width, height, fps);
-      const file = new File([blob], `videofs-${key}.mov`, { type: blob.type });
-      const frameCount = frames.length;
-      return {
-        file, frames, names,
-        video: {
-          name: file.name, mimeType: file.type, codec: "png", sizeBytes: file.size,
-          width, height, fps, frameCount, durationSeconds: frameCount / fps,
-        },
-      };
-    });
+    if (!exports.length) throw new Error(failures.join(" "));
+    images.sort((a, b) => a.position - b.position);
     showExports(exports, images, includeLocation);
     const warnings = images.filter((image) => image.metadataWarning).length;
     message(`${exports.length} ${exports.length === 1 ? "video" : "videos"} ready to download.` +
-      (warnings ? ` Embedded EXIF could not be read for ${warnings} of ${images.length} photos; file details are still included.` : ""));
+      (warnings ? ` Embedded EXIF could not be read for ${warnings} of ${images.length} photos; file details are still included.` : "") +
+      (failures.length ? ` ${failures.join(" ")}` : ""), failures.length > 0);
   } catch (error) {
     const cancelled = error.name === "AbortError";
     if (!cancelled) console.error("Video export failed.", error);
@@ -295,7 +323,7 @@ editor.addEventListener("submit", async (event) => {
 byId("cancel").addEventListener("click", () => activeExport?.abort());
 
 if (!canExport) {
-  message("Lossless export requires a current browser, such as Safari 16.4 or later.", true);
+  message("MP4 export needs a browser with WebCodecs video encoding. Try the latest Safari or Chrome.", true);
 }
 updateControls();
 
