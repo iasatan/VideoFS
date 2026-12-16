@@ -1,5 +1,6 @@
 const text = new TextEncoder();
 const codecBoxes = { avc1: "avcC", hvc1: "hvcC", av01: "av1C" };
+const compatibleBrands = (codec) => `isomiso6mp41${codec}`;
 
 function words(size, values) {
   const data = new Uint8Array(size * values.length);
@@ -47,7 +48,7 @@ export function makeMp4(samples, { width, height, codedWidth = width, codedHeigh
   if (!Number.isInteger(fps) || fps < 1 || fps > 60) {
     throw new Error("Enter a frame rate from 1 to 60.");
   }
-  const brand = atom("ftyp", text.encode("isom"), u32(0), text.encode(`isomiso6mp41${codec}`));
+  const brand = atom("ftyp", text.encode("isom"), u32(0), text.encode(compatibleBrands(codec)));
   const count = samples.length;
   const mvhd = atom("mvhd", u32(0, 0, 0, fps, count, 65536), u16(256),
     zeros(10), matrix, zeros(24), u32(2));
@@ -85,6 +86,86 @@ export function makeMp4(samples, { width, height, codedWidth = width, codedHeigh
   };
   const moovSize = movieHeader(0).size;
   return new Blob([brand, movieHeader(brand.size + moovSize + headerSize), mdat], { type: "video/mp4" });
+}
+
+// Read the fixed MP4 layout written by makeMp4, not arbitrary MP4 tracks.
+export async function readVideoFsMovie(file) {
+  const header = await file.slice(0, 40).arrayBuffer();
+  const view = new DataView(header);
+  const ascii = new TextDecoder();
+  if (view.byteLength !== 40 || view.getUint32(0) !== 32 ||
+      ascii.decode(header.slice(4, 12)) !== "ftypisom") return null;
+  const codec = ascii.decode(header.slice(28, 32));
+  if (!Object.hasOwn(codecBoxes, codec) ||
+      ascii.decode(header.slice(16, 32)) !== compatibleBrands(codec)) return null;
+
+  const invalid = () => new Error("The VideoFS MP4 has an invalid or incomplete frame table.");
+  const size = view.getUint32(32);
+  const mediaStart = 32 + size;
+  if (ascii.decode(header.slice(36)) !== "moov" ||
+      size < 8 || size > 65536 || mediaStart + 8 > file.size) throw invalid();
+  const bytes = await file.slice(40, mediaStart).arrayBuffer();
+
+  const box = (parent, type, skip = 0) => {
+    for (let i = skip; i + 8 <= parent.byteLength;) {
+      const length = parent.getUint32(i);
+      if (length < 8 || i + length > parent.byteLength) break;
+      const offset = parent.byteOffset + i;
+      if (ascii.decode(new Uint8Array(bytes, offset + 4, 4)) === type) {
+        return new DataView(bytes, offset + 8, length - 8);
+      }
+      i += length;
+    }
+    throw invalid();
+  };
+  const track = box(new DataView(bytes), "trak");
+  const media = box(track, "mdia");
+  const times = box(media, "mdhd");
+  const table = box(box(media, "minf"), "stbl");
+  const timing = box(table, "stts");
+  const sizes = box(table, "stsz");
+  const offsets = box(table, "co64");
+  const sync = box(table, "stss");
+  if (times.byteLength < 20 || timing.byteLength !== 16 || sizes.byteLength < 12 ||
+      offsets.byteLength < 8 || sync.byteLength < 12) throw invalid();
+  const fps = times.getUint32(12);
+  const count = sizes.getUint32(8);
+  const keyCount = sync.getUint32(4);
+  if (fps < 1 || fps > 60 || !count || times.getUint32(16) !== count ||
+      timing.getUint32(4) !== 1 || timing.getUint32(8) !== count || timing.getUint32(12) !== 1 ||
+      sizes.getUint32(4) !== 0 || sizes.byteLength !== 12 + count * 4 ||
+      offsets.getUint32(4) !== count || offsets.byteLength !== 8 + count * 8 ||
+      keyCount > count || sync.byteLength !== 8 + keyCount * 4) throw invalid();
+  const keys = Array.from({ length: keyCount }, (_, i) => sync.getUint32(8 + i * 4) - 1);
+  if (keys[0] !== 0 || keys.some((key, i) => key >= count || (i > 0 && key <= keys[i - 1]))) throw invalid();
+  let end = mediaStart + 8;
+  const samples = Array.from({ length: count }, (_, i) => {
+    const offset = Number(offsets.getBigUint64(8 + i * 8));
+    if (!Number.isSafeInteger(offset) || offset < end) throw invalid();
+    end = offset + sizes.getUint32(12 + i * 4);
+    if (end === offset || end > file.size) throw invalid();
+    return { offset, end };
+  });
+  if (codec !== "av01") return { fps, count };
+
+  const entry = box(box(table, "stsd"), codec, 8);
+  const config = box(entry, "av1C", 78);
+  if (config.byteLength < 4 || config.getUint8(0) !== 0x81) throw invalid();
+  const profile = config.getUint8(1) >>> 5;
+  const level = String(config.getUint8(1) & 31).padStart(2, "0");
+  const flags = config.getUint8(2);
+  const tier = flags & 0x80 ? "H" : "M";
+  const depth = flags & 0x20 ? "12" : flags & 0x40 ? "10" : "08";
+  return {
+    fps, count, samples, keys,
+    decoderConfig: {
+      codec: `av01.${profile}.${level}${tier}.${depth}`,
+      codedWidth: entry.getUint16(24),
+      codedHeight: entry.getUint16(26),
+      hardwareAcceleration: "prefer-software",
+      optimizeForLatency: true,
+    },
+  };
 }
 
 function av1Description(data) {

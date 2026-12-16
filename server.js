@@ -1,10 +1,12 @@
-const http = require('http');
-const fs = require('fs');
-const path = require('path');
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const PORT = 8000;
+const root = fileURLToPath(new URL('.', import.meta.url));
 const server = http.createServer((req, res) => {
-  let filePath = path.join(__dirname, req.url === '/' ? 'index.html' : req.url);
+  let filePath = path.join(root, req.url === '/' ? 'index.html' : req.url);
   
   fs.stat(filePath, (err, stats) => {
     if (err) {

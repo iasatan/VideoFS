@@ -498,7 +498,7 @@ extractionForm?.addEventListener("submit", async (event) => {
   extractedFrames = [];
   
   try {
-    const interval = extractEveryFrame.checked ? 1 : parseInt(frameInterval.value) || 1;
+    const interval = extractEveryFrame.checked ? 1 : frameInterval.valueAsNumber;
     extractionMessage(`Extracting frames from ${selectedVideoFile.name}…`);
     
     extractedFrames = await extractFrames(selectedVideoFile, interval, controller.signal);
@@ -525,6 +525,10 @@ extractionForm?.addEventListener("submit", async (event) => {
 extractCancelBtn?.addEventListener("click", () => {
   activeExtraction?.abort();
 });
+
+function extractedPhotoFilename(frame) {
+  return `photo-${String(frame.capturedFrameNumber).padStart(4, "0")}.jpg`;
+}
 
 function displayExtractedPhotos() {
   extractionUrls.forEach(url => URL.revokeObjectURL(url));
@@ -555,7 +559,7 @@ function displayExtractedPhotos() {
     downloadBtn.addEventListener("click", () => {
       const a = document.createElement("a");
       a.href = url;
-      a.download = `photo-${String(frame.capturedFrameNumber).padStart(4, "0")}.png`;
+      a.download = extractedPhotoFilename(frame);
       a.click();
     });
     
@@ -592,7 +596,7 @@ downloadAllBtn?.addEventListener("click", async () => {
     
     const links = extractedFrames.map((frame, index) => ({
       url: extractionUrls[index],
-      filename: `photo-${String(frame.capturedFrameNumber).padStart(4, "0")}.png`,
+      filename: extractedPhotoFilename(frame),
     }));
     
     for (const { url, filename } of links) {

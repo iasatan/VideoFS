@@ -21,7 +21,7 @@ Created a new form with three main sections:
 - Implemented in `extractor.js` with `extractFrames()` function
 - Uses HTML5 Canvas API to extract frames from video files
 - Supports frame-by-frame extraction with configurable intervals
-- Returns extracted frames as PNG blob data
+- Returns extracted frames as JPEGs at 99% quality
 
 ### 4. Photo Gallery & Download
 - Displays extracted photos in a responsive grid
@@ -81,10 +81,10 @@ Created a new form with three main sections:
 
 ## Technical Details
 
-- Uses HTML5 Canvas API for frame extraction
+- Decodes VideoFS AV1 exports with WebCodecs in software to avoid video element decoding artifacts, then encodes frames as JPEGs with Canvas.
 - No external dependencies required
 - All processing happens on-device
-- Supports any video format that the browser's video element supports
+- Uses the stored frame count and rate for VideoFS exports. Other videos that the browser can play are sampled at 30 frames per second.
 - Frame extraction is cancellable via AbortController
 - Progress indication provided during extraction
 

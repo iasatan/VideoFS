@@ -21,6 +21,6 @@ There is no build, dependency install, or custom Actions workflow. GitHub still 
 
 For local development, serve the root folder over localhost with any static web server. After changing app assets, increment the cache version in `sw.js` before publishing so existing installs get the new app shell. Close all tabs/windows for the app to allow a waiting update to activate.
 
-Run the container tests with `node --test` on Node.js 22 or later. Node.js is not needed for hosting or using the app.
+Run the container tests with `npm test` on Node.js 22 or later. Node.js is not needed for hosting or using the app.
 
 The bundled [exifr 7.1.3](https://github.com/MikeKovarik/exifr) is MIT-licensed; see [the included license](./vendor/exifr-LICENSE.txt).

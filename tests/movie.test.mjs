@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { makeMp4 } from "../movie.js";
+import { makeMp4, readVideoFsMovie } from "../movie.js";
 
 function findAtom(parent, ...path) {
   for (const type of path) {
@@ -80,4 +80,22 @@ test("MP4 rejects a stream that cannot be played or would resize the image", () 
   assert.throws(() => makeMp4([], config), /complete/);
   assert.throws(() => makeMp4(samples, { ...config, description: undefined }), /complete/);
   assert.throws(() => makeMp4(samples, { ...config, codedWidth: 320 }), /dimensions/);
+});
+
+test("reads exact timing, key frames and sample positions from a VideoFS AV1 export", async () => {
+  const data = [Uint8Array.of(10, 20), Uint8Array.of(30), Uint8Array.of(40, 50, 60)];
+  const movie = makeMp4(data.map((bytes, i) => ({ data: bytes, key: i !== 1 })), {
+    width: 321, height: 241, fps: 24, codec: "av01", description: Uint8Array.of(0x81, 0x10, 0x0c, 0),
+  });
+  const parsed = await readVideoFsMovie(movie);
+  assert.equal(parsed.fps, 24);
+  assert.equal(parsed.count, 3);
+  assert.deepEqual(parsed.keys, [0, 2]);
+  assert.equal(parsed.decoderConfig.codec, "av01.0.16M.08");
+  assert.equal(parsed.decoderConfig.codedWidth, 321);
+  for (const [i, { offset, end }] of parsed.samples.entries()) {
+    assert.deepEqual(new Uint8Array(await movie.slice(offset, end).arrayBuffer()), data[i]);
+  }
+  await assert.rejects(readVideoFsMovie(movie.slice(0, -1)), /incomplete frame table/);
+  assert.equal(await readVideoFsMovie(new Blob(["not a VideoFS export"])), null);
 });

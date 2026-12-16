@@ -1,7 +1,7 @@
 const prefix = `videofs:${self.registration.scope}:`;
-const version = `${prefix}5`;
+const version = `${prefix}7`;
 const shell = [
-  "./index.html", "./styles.css", "./app.js", "./movie.js", "./manifest.webmanifest",
+  "./index.html", "./styles.css", "./app.js", "./movie.js", "./extractor.js", "./manifest.webmanifest",
   "./icon-192.png", "./icon-512.png", "./vendor/exifr.js",
 ];
 const assets = new Set(shell.map((path) => new URL(path, self.registration.scope).href));
