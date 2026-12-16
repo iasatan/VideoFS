@@ -1,0 +1,24 @@
+{
+  "name": "videofs",
+  "version": "1.0.0",
+  "description": "VideoFS is an installable static app that turns each photo into one frame of a silent video. Conversion and metadata extraction run in your browser; no photos or exports are uploaded.",
+  "main": "app.js",
+  "directories": {
+    "test": "tests"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/iasatan/VideoFS.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/iasatan/VideoFS/issues"
+  },
+  "homepage": "https://github.com/iasatan/VideoFS#readme"
+}

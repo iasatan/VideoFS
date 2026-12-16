@@ -1,4 +1,5 @@
 import { encodeMp4 } from "./movie.js";
+import { extractFrames } from "./extractor.js";
 
 const byId = (id) => document.getElementById(id);
 const editor = byId("editor");
@@ -348,6 +349,281 @@ if (!canExport) {
 }
 updateControls();
 
+// Mode switching
+function initModeSwitch() {
+  const photosToVideoBtn = byId("mode-photos-to-video");
+  const videoToPhotosBtn = byId("mode-video-to-photos");
+  const editorForm = byId("editor");
+  const extractorForm = byId("video-extractor");
+  const pageTitle = byId("page-title");
+  const pageDescription = byId("page-description");
+
+  if (!photosToVideoBtn || !videoToPhotosBtn) return;
+
+  function switchMode(toVideoMode) {
+    const isPhotosMode = toVideoMode;
+    
+    photosToVideoBtn.classList.toggle("active", isPhotosMode);
+    videoToPhotosBtn.classList.toggle("active", !isPhotosMode);
+    
+    editorForm.hidden = !isPhotosMode;
+    extractorForm.hidden = isPhotosMode;
+    byId("result").hidden = true;
+    byId("extraction-result").hidden = true;
+    
+    if (isPhotosMode) {
+      pageTitle.textContent = "Photos to video";
+      pageDescription.textContent = "Turn each photo into one full-resolution frame. Photos with the same dimensions go into one MP4. Nothing is uploaded.";
+    } else {
+      pageTitle.textContent = "Video to photos";
+      pageDescription.textContent = "Upload a video file and extract individual frames as photos. Optionally load metadata to restore photo information.";
+    }
+  }
+
+  photosToVideoBtn?.addEventListener("click", () => switchMode(true));
+  videoToPhotosBtn?.addEventListener("click", () => switchMode(false));
+}
+
+// Video to Photos functionality
+const videoFilePicker = byId("video-file");
+const metadataFilePicker = byId("metadata-file");
+const videoPreview = byId("video-preview");
+const videoInfo = byId("video-info");
+const videoDetails = videoInfo?.querySelector(".video-details");
+const metadataInfo = byId("metadata-info");
+const metadataStatus = byId("metadata-status");
+const extractEveryFrame = byId("extract-every-frame");
+const frameIntervalSettings = byId("frame-interval-settings");
+const frameInterval = byId("frame-interval");
+const extractBtn = byId("extract");
+const extractCancelBtn = byId("extract-cancel");
+const extractionForm = byId("video-extractor");
+const extractionProgress = byId("extraction-progress");
+const extractionMsg = byId("extraction-message");
+const extractionStatus = byId("extraction-status");
+const downloadAllBtn = byId("download-all-photos");
+const extractionResult = byId("extraction-result");
+const photosGrid = byId("photos-grid");
+const photosExtractedCount = byId("photos-extracted-count");
+const photosExtractedSize = byId("photos-extracted-size");
+
+let selectedVideoFile = null;
+let loadedMetadata = null;
+let activeExtraction = null;
+let extractedFrames = [];
+let extractionUrls = [];
+
+function extractionMessage(text, error = false) {
+  if (extractionMsg) {
+    extractionMsg.textContent = text;
+    extractionMsg.classList.toggle("error", error);
+    extractionMsg.hidden = !text;
+  }
+}
+
+function updateExtractionControls() {
+  if (extractBtn && extractCancelBtn && extractionStatus) {
+    extractBtn.disabled = !selectedVideoFile || !!activeExtraction;
+    extractCancelBtn.hidden = !activeExtraction;
+    extractionStatus.textContent = selectedVideoFile 
+      ? `${selectedVideoFile.name} selected`
+      : "No video selected";
+  }
+}
+
+videoFilePicker?.addEventListener("change", (e) => {
+  selectedVideoFile = e.target.files?.[0] || null;
+  
+  if (selectedVideoFile && videoPreview && videoInfo) {
+    const url = URL.createObjectURL(selectedVideoFile);
+    videoPreview.src = url;
+    
+    videoPreview.addEventListener("loadedmetadata", () => {
+      const duration = Math.round(videoPreview.duration * 100) / 100;
+      const fps = Math.round(videoPreview.videoWidth) > 0 ? 30 : "unknown";
+      if (videoDetails) {
+        videoDetails.textContent = `${videoPreview.videoWidth} × ${videoPreview.videoHeight} · ${duration}s duration`;
+      }
+      videoInfo.hidden = false;
+    }, { once: true });
+    
+    videoInfo.hidden = false;
+  } else if (videoInfo) {
+    videoInfo.hidden = true;
+  }
+  
+  updateExtractionControls();
+});
+
+metadataFilePicker?.addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  
+  if (file && metadataStatus && metadataInfo) {
+    try {
+      const text = await file.text();
+      loadedMetadata = JSON.parse(text);
+      metadataStatus.textContent = `${loadedMetadata.images?.length || 0} images in metadata`;
+      metadataInfo.hidden = false;
+      extractionMessage("");
+    } catch (error) {
+      loadedMetadata = null;
+      metadataStatus.textContent = "Error loading metadata";
+      extractionMessage("Invalid metadata file", true);
+    }
+  } else if (metadataInfo) {
+    loadedMetadata = null;
+    metadataInfo.hidden = true;
+  }
+});
+
+extractEveryFrame?.addEventListener("change", (e) => {
+  if (frameIntervalSettings) {
+    frameIntervalSettings.hidden = e.target.checked;
+  }
+});
+
+extractionForm?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  
+  if (!selectedVideoFile || (extractBtn && extractBtn.disabled)) return;
+  
+  const controller = new AbortController();
+  activeExtraction = controller;
+  updateExtractionControls();
+  
+  if (extractionProgress) {
+    extractionProgress.value = 0;
+    extractionProgress.hidden = false;
+  }
+  extractedFrames = [];
+  
+  try {
+    const interval = extractEveryFrame.checked ? 1 : parseInt(frameInterval.value) || 1;
+    extractionMessage(`Extracting frames from ${selectedVideoFile.name}…`);
+    
+    extractedFrames = await extractFrames(selectedVideoFile, interval, controller.signal);
+    
+    if (extractedFrames.length === 0) {
+      throw new Error("No frames could be extracted from the video");
+    }
+    
+    displayExtractedPhotos();
+    extractionMessage(`Successfully extracted ${extractedFrames.length} photos`);
+  } catch (error) {
+    const cancelled = error.name === "AbortError";
+    if (!cancelled) console.error("Photo extraction failed:", error);
+    extractionMessage(cancelled ? "Extraction cancelled" : error.message, !cancelled);
+  } finally {
+    activeExtraction = null;
+    if (extractionProgress) {
+      extractionProgress.hidden = true;
+    }
+    updateExtractionControls();
+  }
+});
+
+extractCancelBtn?.addEventListener("click", () => {
+  activeExtraction?.abort();
+});
+
+function displayExtractedPhotos() {
+  extractionUrls.forEach(url => URL.revokeObjectURL(url));
+  extractionUrls = [];
+  
+  const cards = extractedFrames.map((frame, index) => {
+    const url = URL.createObjectURL(frame.blob);
+    extractionUrls.push(url);
+    
+    const card = document.createElement("div");
+    card.className = "photo-card";
+    
+    const img = document.createElement("img");
+    img.src = url;
+    img.alt = `Extracted frame ${index + 1}`;
+    
+    const info = document.createElement("div");
+    info.className = "photo-card-info";
+    info.textContent = `Frame ${frame.capturedFrameNumber}`;
+    
+    const actions = document.createElement("div");
+    actions.className = "photo-card-actions";
+    
+    const downloadBtn = document.createElement("button");
+    downloadBtn.type = "button";
+    downloadBtn.className = "button";
+    downloadBtn.textContent = "Download";
+    downloadBtn.addEventListener("click", () => {
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `photo-${String(frame.capturedFrameNumber).padStart(4, "0")}.png`;
+      a.click();
+    });
+    
+    actions.appendChild(downloadBtn);
+    
+    card.appendChild(img);
+    card.appendChild(info);
+    card.appendChild(actions);
+    
+    return card;
+  });
+  
+  if (photosGrid && photosExtractedCount && photosExtractedSize) {
+    photosGrid.replaceChildren(...cards);
+    
+    const totalSize = extractedFrames.reduce((sum, f) => sum + f.blob.size, 0);
+    photosExtractedCount.textContent = extractedFrames.length;
+    photosExtractedSize.textContent = `${(totalSize / 1024).toFixed(2)} KB`;
+  }
+  
+  if (extractionResult) {
+    extractionResult.hidden = false;
+  }
+}
+
+downloadAllBtn?.addEventListener("click", async () => {
+  if (extractedFrames.length === 0) return;
+  
+  try {
+    if (downloadAllBtn) {
+      downloadAllBtn.disabled = true;
+    }
+    extractionMessage("Preparing download…");
+    
+    const links = extractedFrames.map((frame, index) => ({
+      url: extractionUrls[index],
+      filename: `photo-${String(frame.capturedFrameNumber).padStart(4, "0")}.png`,
+    }));
+    
+    for (const { url, filename } of links) {
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      
+      await new Promise(r => setTimeout(r, 100));
+    }
+    
+    extractionMessage("All photos downloaded");
+  } catch (error) {
+    console.error("Download failed:", error);
+    extractionMessage(error.message, true);
+  } finally {
+    if (downloadAllBtn) {
+      downloadAllBtn.disabled = false;
+    }
+  }
+});
+
+try {
+  initModeSwitch();
+  console.log("initModeSwitch called successfully");
+} catch (error) {
+  console.error("Error calling initModeSwitch:", error);
+}
+
 if ("serviceWorker" in navigator && window.isSecureContext) {
   navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).then((registration) => {
     if (registration.active) return;
@@ -362,3 +638,4 @@ if ("serviceWorker" in navigator && window.isSecureContext) {
     byId("offline-error").hidden = false;
   });
 }
+

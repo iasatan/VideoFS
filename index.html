@@ -19,8 +19,20 @@
     <header>
       <div class="brand"><img src="./icon-192.png" alt="" width="36" height="36"> VideoFS</div>
       <span class="badge">On-device editing</span>
-      <h1>Photos to video</h1>
-      <p>Turn each photo into one full-resolution frame. Photos with the same dimensions go into one MP4. Nothing is uploaded.</p>
+      <div class="mode-selector">
+        <button id="mode-photos-to-video" class="mode-button active" type="button">
+          <span class="mode-icon">📸</span>
+          <span class="mode-title">Photos to video</span>
+          <span class="mode-desc">Turn photos into MP4</span>
+        </button>
+        <button id="mode-video-to-photos" class="mode-button" type="button">
+          <span class="mode-icon">🎬</span>
+          <span class="mode-title">Video to photos</span>
+          <span class="mode-desc">Extract photos from video</span>
+        </button>
+      </div>
+      <h1 id="page-title">Photos to video</h1>
+      <p id="page-description">Turn each photo into one full-resolution frame. Photos with the same dimensions go into one MP4. Nothing is uploaded.</p>
     </header>
 
     <form id="editor">
@@ -55,6 +67,51 @@
       <progress id="progress" max="1" value="0" aria-label="Video export progress" hidden></progress>
     </form>
 
+    <form id="video-extractor" hidden>
+      <fieldset id="video-settings">
+        <legend>1. Upload your video</legend>
+        <div class="toolbar">
+          <label class="button picker">Select video<input id="video-file" type="file" accept="video/mp4,video/quicktime,video/*" aria-describedby="video-help"></label>
+        </div>
+        <p id="video-help" class="hint">Upload an MP4 or other video format. The app will extract individual frames as photos.</p>
+        <div id="video-info" class="video-preview" hidden>
+          <video id="video-preview" controls playsinline preload="metadata"></video>
+          <p class="video-details hint"></p>
+        </div>
+      </fieldset>
+
+      <fieldset id="metadata-settings">
+        <legend>2. Metadata (optional)</legend>
+        <div class="toolbar">
+          <label class="button picker secondary">Load metadata<input id="metadata-file" type="file" accept="application/json,.json" aria-describedby="metadata-help"></label>
+        </div>
+        <p id="metadata-help" class="hint">Optionally load a JSON metadata file to restore photo information.</p>
+        <div id="metadata-info" hidden>
+          <p class="hint">Metadata loaded: <span id="metadata-status"></span></p>
+        </div>
+      </fieldset>
+
+      <fieldset id="extraction-settings">
+        <legend>3. Extraction settings</legend>
+        <label class="checkbox"><input type="checkbox" id="extract-every-frame" checked> Extract every frame</label>
+        <p class="hint">Uncheck to extract every Nth frame or extract at a specific frame rate.</p>
+        <div id="frame-interval-settings" hidden>
+          <label>Extract every
+            <input id="frame-interval" type="number" min="1" value="1" inputmode="numeric">
+            frames
+          </label>
+        </div>
+      </fieldset>
+
+      <div class="toolbar actions">
+        <button id="extract" type="submit" disabled>Extract photos</button>
+        <button id="extract-cancel" type="button" class="secondary" hidden>Cancel</button>
+        <span id="extraction-status" class="hint">No video selected</span>
+      </div>
+      <p id="extraction-message" role="status" aria-live="polite" class="hint" hidden></p>
+      <progress id="extraction-progress" max="1" value="0" aria-label="Photo extraction progress" hidden></progress>
+    </form>
+
     <section id="result" aria-labelledby="result-title" hidden>
       <h2 id="result-title">Your export</h2>
       <div id="size-stats">
@@ -82,6 +139,27 @@
       <div id="videos"></div>
       <div class="toolbar actions">
         <a id="metadata-download" class="button secondary" download="videofs-metadata.json">Download metadata (JSON)</a>
+      </div>
+    </section>
+
+    <section id="extraction-result" aria-labelledby="extraction-result-title" hidden>
+      <h2 id="extraction-result-title">Extracted photos</h2>
+      <div id="extraction-stats">
+        <div class="size-breakdown">
+          <div class="size-item">
+            <span class="size-label">Photos extracted</span>
+            <span class="size-value" id="photos-extracted-count">0</span>
+          </div>
+          <div class="size-item">
+            <span class="size-label">Total size</span>
+            <span class="size-value" id="photos-extracted-size">0 KB</span>
+          </div>
+        </div>
+      </div>
+      <div id="photos-grid" class="photos-grid"></div>
+      <div class="toolbar actions">
+        <button id="download-all-photos" type="button" class="button">Download all as ZIP</button>
+        <a id="extraction-metadata-download" class="button secondary" download="videofs-extracted-metadata.json" hidden>Download metadata (JSON)</a>
       </div>
     </section>
 
